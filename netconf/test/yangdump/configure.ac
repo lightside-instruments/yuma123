@@ -1,4 +1,4 @@
-AC_INIT([yangdump-test-suite], [2.15], [vladimir@lightside-instruments.com])
+AC_INIT([yangdump-test-suite], [2.16], [vladimir@lightside-instruments.com])
 
 AC_CANONICAL_SYSTEM
 

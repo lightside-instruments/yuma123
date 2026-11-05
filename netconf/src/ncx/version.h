@@ -53,7 +53,7 @@ extern "C" {
 *                                                                   *
 *********************************************************************/
 
-#define YUMA_VERSION  (const xmlChar *)"2.15"
+#define YUMA_VERSION  (const xmlChar *)"2.16"
 
 #ifdef __cplusplus
 }  /* end extern 'C' */
