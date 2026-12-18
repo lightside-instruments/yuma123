@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 if os.getenv("RUN_WITH_CONFD"):
     raise SystemExit(77)
@@ -22,3 +23,25 @@ with tempfile.TemporaryDirectory(prefix="netconfd-") as tmp:
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert result.returncode > 0 and b"invalid-option-xyz" in result.stdout, result
     assert b"Internal Errors" not in result.stdout, result
+
+    sock = Path(tmp) / "server.sock"
+    args = command + ["--no-startup", "--txid-file=txid.txt", "--superuser=test",
+                      "--ncxserver-sockname=" + str(sock)]
+    with open("server.log", "w+") as log:
+        proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 10
+            while not sock.is_socket():
+                if proc.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError(Path("server.log").read_text())
+                time.sleep(0.02)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
+        assert proc.returncode == 0, Path("server.log").read_text()
+        assert not sock.exists(), "Configured socket left behind on shutdown"

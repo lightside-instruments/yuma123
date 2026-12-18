@@ -106,6 +106,9 @@ static status_t
     size_t  size;
     struct sockaddr_un name;
 
+    if (strlen(filename) >= sizeof(name.sun_path)) {
+        return ERR_NCX_WRONG_LEN;
+    }
     *sock = 0;
 
     /* Create the socket. */
@@ -123,6 +126,7 @@ static status_t
     ret = bind(*sock, (struct sockaddr *)&name, size);
     if (ret != 0) {
         perror ("bind");
+        close(*sock);
         return ERR_NCX_OPERATION_FAILED;
     }
 
@@ -132,6 +136,8 @@ static status_t
                            S_IROTH | S_IWOTH));
     if (ret != 0) {
         perror ("chmod");
+        close(*sock);
+        unlink(filename);
         return ERR_NCX_OPERATION_FAILED;
     }
 
@@ -300,6 +306,10 @@ status_t
 
     if (listen(ncxsock, 1) < 0) {
         log_error("\nError: listen failed");
+        close(ncxsock);
+        if (profile->agt_tcp_direct_port == -1) {
+            unlink(profile->agt_ncxserver_sockname);
+        }
         return ERR_NCX_OPERATION_FAILED;
     }
      
@@ -527,7 +537,9 @@ ses_accept_defered_input:
      * torn down, but the original ncxserver socket needs to be closed now
      */
     close(ncxsock);
-    unlink(NCXSERVER_SOCKNAME);
+    if (profile->agt_tcp_direct_port == -1) {
+        unlink(profile->agt_ncxserver_sockname);
+    }
     return NO_ERR;
 
 }  /* agt_ncxserver_run */
