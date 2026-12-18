@@ -2,9 +2,12 @@
 """Exercise netconfd startup and session handling without an SSH daemon."""
 import os
 from pathlib import Path
+import re
+import socket
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 
 if os.getenv("RUN_WITH_CONFD"):
     raise SystemExit(77)
@@ -12,6 +15,60 @@ if os.getenv("RUN_WITH_CONFD"):
 server = Path(os.getenv("NETCONFD", "/usr/sbin/netconfd")).resolve()
 netconf = Path(__file__).resolve().parents[2]
 command = [server, "--modpath=" + str(netconf / "modules")]
+
+
+base = "urn:ietf:params:xml:ns:netconf:base:1.0"
+end = b"]]>]]>"
+declaration = b'<?xml version="1.0" encoding="UTF-8"?>\n'
+header = (netconf / "src/agt/agt.h").read_text()
+magic = re.search(r'NCX_SERVER_MAGIC[^"]+"([^"]+)"', header)[1]
+
+
+def exchange(path, version):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(5)
+        client.connect(str(path))
+        connect = (f'<ncx-connect xmlns="http://netconfcentral.org/ns/yuma-ncx" '
+                   f'version="1" user="test" address="127.0.0.1" magic="{magic}" '
+                   'transport="ssh" port="830"/>')
+        client.sendall(declaration + connect.encode() + end)
+
+        def receive(chunked):
+            data = bytearray()
+            marker = b"\n##\n" if chunked else end
+            while marker not in data:
+                part = client.recv(65536)
+                if not part:
+                    raise EOFError(data)
+                data.extend(part)
+            data = data.split(marker, 1)[0]
+            if chunked:
+                xml = bytearray()
+                while data:
+                    size, data = data.split(b"\n", 2)[1:]
+                    assert size.startswith(b"#")
+                    size = int(size[1:])
+                    assert len(data) >= size
+                    xml.extend(data[:size])
+                    data = data[size:]
+                data = xml
+            return ET.fromstring(data)
+
+        assert receive(False).tag == f"{{{base}}}hello"
+        hello = (f'<hello xmlns="{base}"><capabilities><capability>'
+                 f'urn:ietf:params:netconf:base:{version}</capability>'
+                 '</capabilities></hello>')
+        rpc = declaration + f'<rpc xmlns="{base}" message-id="1"><get/></rpc>'.encode()
+        chunked = version == "1.1"
+        if chunked:
+            rpc = f"\n#{len(rpc)}\n".encode() + rpc + b"\n##\n"
+        else:
+            rpc += end
+        # No further client writes should be needed to trigger the reply.
+        client.sendall(declaration + hello.encode() + end + rpc)
+        reply = receive(chunked)
+        assert reply.get("message-id") == "1", ET.tostring(reply)
+        assert reply.find(f"{{{base}}}data") is not None, ET.tostring(reply)
 
 
 with tempfile.TemporaryDirectory(prefix="netconfd-") as tmp:
@@ -35,6 +92,8 @@ with tempfile.TemporaryDirectory(prefix="netconfd-") as tmp:
                 if proc.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError(Path("server.log").read_text())
                 time.sleep(0.02)
+            exchange(sock, "1.0")
+            exchange(sock, "1.1")
         finally:
             proc.terminate()
             try:

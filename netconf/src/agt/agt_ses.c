@@ -954,6 +954,17 @@ boolean
         dlq_remove(msg);
         ses_msg_free_msg(scb, msg);
 
+        /* The preceding message established the framing for these bytes.
+         * Dispatch may have closed the session. Only resume a live one. */
+        if (scb->indefer_len && scb->state < SES_ST_SHUTDOWN_REQ) {
+            res = ses_accept_input(scb);
+            if (res != NO_ERR) {
+                agt_rpc_send_error_reply(scb, res);
+                agt_ses_request_close(scb, 0, SES_TR_OTHER);
+            }
+            return TRUE;
+        }
+
         /* check if any messages left for this session */
         msg = (ses_msg_t *)dlq_firstEntry(&scb->msgQ);
         if (msg && msg->ready) {

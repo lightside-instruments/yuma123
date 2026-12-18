@@ -279,12 +279,7 @@ static status_t
                     msg = NULL;
                     buff = NULL;
 
-                    /* check corner-case: do not try to handle
-                     * base:1.1 back 2 back messages 
-                     * if protocol not set yet by hello
-                     * an empty message is the last one right now
-                     * error out if a 3rd real message <rpc> is found
-                     */
+                    /* Wait for hello negotiation before framing trailing bytes. */
                     if (scb->protocol == NCX_PROTO_NONE &&
                         ncx_protocol_enabled(NCX_PROTO_NETCONF11)) {
 
@@ -295,9 +290,9 @@ static status_t
 
                         log_debug3("\nses: Deferring trailing input data on ses:%d (%d of %d bytes)"
                                   "until the preceding message is handled.",
+                                  scb->sid,
                                   scb->indefer_len,
-                                  len,
-                                  scb->sid);
+                                  len);
                     }
                 }  /* else still more chars in EOM string to match */
             } else {
