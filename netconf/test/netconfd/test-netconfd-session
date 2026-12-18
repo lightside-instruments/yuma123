@@ -24,14 +24,14 @@ header = (netconf / "src/agt/agt.h").read_text()
 magic = re.search(r'NCX_SERVER_MAGIC[^"]+"([^"]+)"', header)[1]
 
 
-def exchange(path, version, slow=False):
+def exchange(path, version, slow=False, prolog=declaration):
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(5)
         client.connect(str(path))
         connect = (f'<ncx-connect xmlns="http://netconfcentral.org/ns/yuma-ncx" '
                    f'version="1" user="test" address="127.0.0.1" magic="{magic}" '
                    'transport="ssh" port="830"/>')
-        client.sendall(declaration + connect.encode() + end)
+        client.sendall(prolog + connect.encode() + end)
 
         pending = bytearray()
 
@@ -63,13 +63,13 @@ def exchange(path, version, slow=False):
         chunked = version == "1.1"
 
         def request(mid, operation="get"):
-            rpc = declaration + f'<rpc xmlns="{base}" message-id="{mid}"><{operation}/></rpc>'.encode()
+            rpc = prolog + f'<rpc xmlns="{base}" message-id="{mid}"><{operation}/></rpc>'.encode()
             if chunked:
                 return f"\n#{len(rpc)}\n".encode() + rpc + b"\n##\n"
             return rpc + end
 
         # No further client writes should be needed to trigger the reply.
-        client.sendall(declaration + hello.encode() + end + request(1))
+        client.sendall(prolog + hello.encode() + end + request(1))
         count = 1
         if slow:
             # Leave enough replies unread to fill the socket. Another session
@@ -112,6 +112,9 @@ with tempfile.TemporaryDirectory(prefix="netconfd-") as tmp:
                 time.sleep(0.02)
             exchange(sock, "1.0", slow=True)
             exchange(sock, "1.1", slow=True)
+            # Exercise declarations inserted by the session XML reader.
+            exchange(sock, "1.0", prolog=b"")
+            exchange(sock, "1.1", prolog=b"")
         finally:
             proc.terminate()
             try:

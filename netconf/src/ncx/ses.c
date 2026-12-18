@@ -833,14 +833,7 @@ static void
         } else if (!strncmp((const char *)&buff->buff[buff->buffpos], 
                             "<?", 
                             2)) {
-            /* expected string except a newline needs
-             * to be inserted first to make libxml2 happy
-             */
-#if LIBXML_VERSION<21500
             needfirstnl = TRUE;
-#else
-            needfirstnl = FALSE;
-#endif
             msg->prolog_state = SES_PRST_DONE;
         } else {
             needprolog = TRUE;
@@ -863,14 +856,7 @@ static void
                 /* expected string is present */
                 ;
             } else if (!strncmp(tempbuff, "<?", 2)) {
-                /* expected string except a newline needs
-                 * to be inserted first to make libxml2 happy
-                 */
-#if LIBXML_VERSION<21500
                 needfirstnl = TRUE;
-#else
-                needfirstnl = FALSE;
-#endif
             } else {
                 needprolog = TRUE;
             }
@@ -883,7 +869,10 @@ static void
         return;
     }
 
-    if (needfirstnl || needprolog) {
+    /* libxml2 2.15 and later require both received and synthesized XML
+     * declarations to start at byte zero. Keep the old reader workaround
+     * only for earlier versions. */
+    if (LIBXML_VERSION < 21500 && (needfirstnl || needprolog)) {
         buffer[0] = '\n';
         i = 1;
     } else {
