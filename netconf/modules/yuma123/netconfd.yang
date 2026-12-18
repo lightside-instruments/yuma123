@@ -21,6 +21,12 @@ module netconfd {
         This module is not advertised by the server.
         It contains only CLI parameters.";
 
+    revision 2026-12-18 {
+        description
+          "Add txid-file and derive the default transaction ID file
+           from the resolved startup configuration path.";
+    }
+
     revision 2018-04-01 {
       description
         "Added model-spec choice allowing alternatives
@@ -361,6 +367,20 @@ module netconfd {
       }
 
       uses StartupChoice;
+
+      leaf txid-file {
+        type string {
+          length "1..max";
+        }
+        description
+          "Path to the transaction ID file. Relative paths are
+           resolved from the working directory. If omitted, replace a
+           trailing '.xml' in the resolved startup configuration path
+           with '-txid.txt', or append '-txid.txt' if there is no '.xml'
+           suffix.
+           The server needs read and write access and creates a missing
+           file. Validation-only mode uses an in-memory counter.";
+      }
 
       leaf startup-error {
         description

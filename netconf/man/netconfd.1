@@ -308,6 +308,21 @@ Force the NV-storage startup to
 contain the factory default configuration.
 If this parameter is present,
 then the --no-startup and --startup parameters cannot be present.
+.IP --\fBtxid-file\fP=filespec
+Path to the transaction ID file. Relative paths are resolved from the
+working directory. By default, the server derives the transaction ID path
+from the resolved startup configuration path by replacing a trailing .xml
+with -txid.txt or appending -txid.txt if there is no .xml suffix.
+For example, startup-cfg.xml uses startup-cfg-txid.txt in the same directory.
+The parent directory must exist. The server creates a missing file and
+requires read and write access to an existing one. Validation-only mode
+uses an in-memory counter.
+Before upgrading, set --\fBtxid-file\fP to the previous startup-cfg-txid.txt
+path to preserve the sequence if the derived path changes. If the derived
+file is missing, the server starts a new counter and warns if it finds
+a legacy file on the data path.
+In netconfd.conf, set this option with
+\fBtxid-file filespec\fP.
 .IP --\fBstartup-error\fP=enum
 If 'stop', then any errors in the startup configuration will be
 treated as fatal errors.  If 'continue', the server will attempt

@@ -30,6 +30,8 @@ date         init     comment
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 #ifndef STATIC_SERVER
 #include <dlfcn.h>
@@ -198,6 +200,93 @@ static void
 } /* clean_server_profile */
 
 
+/* Initialize the transaction ID before applying the startup configuration. */
+static status_t
+    set_initial_transaction_id (const xmlChar *startup)
+{
+    if (agt_cli_validate_config_only()) {
+        return agt_cfg_init_transactions(NULL, FALSE);
+    }
+
+    agt_profile_t *profile = agt_get_profile();
+    val_value_t *clivalset = agt_cli_get_valset();
+    val_value_t *txid = clivalset
+        ? val_find_child(clivalset, NCXMOD_NETCONFD, AGT_CLI_TXID_FILE)
+        : NULL;
+    status_t res = NO_ERR;
+
+    if (txid && txid->res == NO_ERR) {
+        profile->agt_startup_txid_file = ncx_get_source(VAL_STR(txid), &res);
+    } else {
+        xmlChar *default_startup = NULL;
+        if (startup == NULL) {
+            default_startup = agt_get_startup_filespec(&res);
+            startup = default_startup;
+        }
+        if (startup != NULL) {
+            const char extension[] = ".xml";
+            const char suffix[] = "-txid.txt";
+            size_t len = xml_strlen(startup);
+            size_t extension_len = sizeof extension - 1;
+            if (len >= extension_len &&
+                memcmp(startup + len - extension_len, extension,
+                       extension_len) == 0) {
+                len -= extension_len;
+            }
+            xmlChar *path = m__getMem(len + sizeof suffix);
+            if (path != NULL) {
+                memcpy(path, startup, len);
+                memcpy(path + len, suffix, sizeof suffix);
+                profile->agt_startup_txid_file = path;
+            } else {
+                res = ERR_INTERNAL_MEM;
+            }
+        }
+        if (default_startup != NULL) {
+            m__free(default_startup);
+        }
+    }
+
+    const xmlChar *path = profile->agt_startup_txid_file;
+    if (path == NULL) {
+        if (res == NO_ERR) {
+            res = ERR_NCX_OPERATION_FAILED;
+        }
+        log_error("\nError: Cannot determine transaction ID file (%s)",
+                  get_error_string(res));
+        return res;
+    }
+
+    struct stat info;
+    boolean foundfile = stat((const char *)path, &info) == 0;
+    if (foundfile && !S_ISREG(info.st_mode)) {
+        res = ERR_NCX_INVALID_VALUE;
+    } else if (!foundfile && errno != ENOENT) {
+        res = errno_to_status();
+    } else {
+        if (!foundfile && !txid) {
+            /* Older releases searched for a shared counter. Never adopt
+             * another instance's counter without an explicit override. */
+            status_t legacy_res = NO_ERR;
+            xmlChar *legacy = ncxmod_find_data_file(NCX_DEF_STARTUP_TXID_FILE,
+                                                    FALSE, &legacy_res);
+            if (legacy) {
+                log_warn("\nWarning: Found legacy transaction ID file '%s'."
+                         " Starting a new counter at '%s'. To retain the"
+                         " previous sequence use --txid-file=%s.",
+                         legacy, path, legacy);
+                m__free(legacy);
+            }
+        }
+        res = agt_cfg_init_transactions(path, foundfile);
+    }
+    if (res != NO_ERR) {
+        log_error("\nError: cfg-init transaction ID file '%s' failed (%s)",
+                  path, get_error_string(res));
+    }
+    return res;
+}
+
 /********************************************************************
 * FUNCTION load_running_config
 * 
@@ -258,12 +347,18 @@ static status_t
             log_info("\nDefault startup config file (%s) not found."
                      "\n   Booting with default running configuration!\n",
                      NCX_DEF_STARTUP_FILE);
-            return NO_ERR;
+            return set_initial_transaction_id(NULL);
         }
     } else if (LOGDEBUG2) {
         log_debug2("\nFound startup config: '%s'", fname);
     }
     
+    res = set_initial_transaction_id(fname);
+    if (res != NO_ERR) {
+        m__free(fname);
+        return res;
+    }
+
     /* try to load the config file that was found or given */
     res = agt_ncx_cfg_load(cfg, CFG_LOC_FILE, fname);
     if (res == ERR_XML_READER_START_FAILED) {
@@ -418,96 +513,6 @@ static void
     m__free(dynlib);
 
 } /* free_dynlib_cb */
-
-
-/********************************************************************
-* FUNCTION set_initial_transaction_id
-*
-* Set the last_transaction_id for the running config
-* Will check for sys:transaction-id leaf in config->root
-*
-* RETURNS:
-*    status
-*********************************************************************/
-static status_t
-    set_initial_transaction_id (void)
-{
-    cfg_template_t *cfg = cfg_get_config_id(NCX_CFGID_RUNNING);
-    if (cfg == NULL) {
-        return ERR_NCX_CFG_NOT_FOUND;
-    }
-    if (cfg->root == NULL) {
-        return ERR_NCX_EMPTY_VAL;
-    }
-
-    agt_profile_t *profile = agt_get_profile();
-    status_t res = NO_ERR;
-    boolean  foundfile = FALSE;
-
-    /* figure out which transaction ID file to use */
-    if (profile->agt_startup_txid_file == NULL) {
-        /* search for the default startup-cfg.xml filename */
-        xmlChar *fname = ncxmod_find_data_file(NCX_DEF_STARTUP_TXID_FILE, 
-                                               FALSE, &res);
-        if (fname == NULL || res != NO_ERR || *fname == 0) {
-            /* need to set the default startup transaction ID file name */
-            log_debug("\nSetting initial transaction ID file to default");
-            if (fname) {
-                m__free(fname);
-            }
-            res = NO_ERR;
-            fname = agt_get_startup_filespec(&res);
-            if (fname == NULL || res != NO_ERR) {
-                if (res == NO_ERR) {
-                    res = ERR_NCX_OPERATION_FAILED;
-                }
-                log_error("\nFailed to set initial transaction ID file (%s)",
-                          get_error_string(res));
-                if (fname) {
-                    m__free(fname);
-                }
-                return res;
-            }
-            /* get dir part and append the TXID file name to it */
-            uint32 fnamelen = xml_strlen(fname);
-            xmlChar *str = &fname[fnamelen - 1];
-            while (str >= fname && *str && *str != NCX_PATHSEP_CH) {
-                str--;
-            }
-            if (*str != NCX_PATHSEP_CH) {
-                log_error("\nFailed to set initial transaction ID file");
-                m__free(fname);
-                return ERR_NCX_INVALID_VALUE;
-            }
-
-            /* copy base filespec + 1 for the path-sep-ch */
-            uint32 baselen = (uint32)(str - fname) + 1;
-            uint32 newlen =  baselen + xml_strlen(NCX_DEF_STARTUP_TXID_FILE);
-            xmlChar *newstr = m__getMem(newlen + 1);
-            if (newstr == NULL) {
-                m__free(fname);
-                return ERR_INTERNAL_MEM;
-            }
-            str = newstr;
-            str += xml_strncpy(str, fname, baselen);
-            xml_strcpy(str, NCX_DEF_STARTUP_TXID_FILE);
-            m__free(fname);
-            profile->agt_startup_txid_file = newstr; // pass off memory here
-        } else {
-            foundfile = TRUE;
-            profile->agt_startup_txid_file = fname; // pass off memory here
-        }
-    }
-
-    /* initialize the starting transaction ID in the config module */
-    res = agt_cfg_init_transactions(profile->agt_startup_txid_file, foundfile);
-    if (res != NO_ERR) {
-        log_error("\nError: cfg-init transaction ID failed (%s)",
-                  get_error_string(res));
-    }
-    return res;
-
-} /* set_initial_transaction_id */
 
 
 /**************    E X T E R N A L   F U N C T I O N S **********/
@@ -915,15 +920,15 @@ status_t
         return res;
     }
 
-    /* get or initialize the startup and running transaction-id */
-    res = set_initial_transaction_id();
-    if (res != NO_ERR) {
-        return res;
-    }
-
     /************* L O A D   R U N N I N G   C O N F I G ***************/
 
     /* load the NV startup config into the running config if it exists */
+    if (agt_profile.agt_factorystartup || !agt_profile.agt_usestartup) {
+        res = set_initial_transaction_id(NULL);
+        if (res != NO_ERR) {
+            return res;
+        }
+    }
     if (agt_profile.agt_factorystartup) {
         /* force the startup to be the factory startup */
         log_info("\nagt: Startup configuration skipped due "

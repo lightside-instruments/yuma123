@@ -59,7 +59,6 @@ date         init     comment
 *                                                                   *
 *********************************************************************/
 #define NETCONFD_MOD       (const xmlChar *)"netconfd"
-#define NETCONFD_EX_MOD       (const xmlChar *)"netconfd-ex"
 #define NETCONFD_CLI       (const xmlChar *)"netconfd"
 
 #define START_MSG          "Starting netconfd...\n"
@@ -163,8 +162,6 @@ static status_t cmn_init ( int argc, char *argv[], boolean *showver,
     log_debug_t  dlevel;
     int          len;
     char         buff[BUFFLEN];
-    val_value_t* val;
-    val_value_t* cli_valset;
 
     *validate_config_only_mode=FALSE;
     /* set the default debug output level */
@@ -212,11 +209,7 @@ static status_t cmn_init ( int argc, char *argv[], boolean *showver,
         return NO_ERR;
     }
 
-    cli_valset = agt_cli_get_valset();
-    val = val_find_child(cli_valset, NETCONFD_EX_MOD, "validate-config-only");
-    if(val!=NULL) {
-        *validate_config_only_mode=TRUE;
-    }
+    *validate_config_only_mode = agt_cli_validate_config_only();
 
     /* Load the core modules (netconfd and netconf) */
     res = load_core_schema(agt_get_profile());

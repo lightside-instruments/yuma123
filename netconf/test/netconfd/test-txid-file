@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Exercise netconfd startup in a private directory with private sockets."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+if os.getenv("RUN_WITH_CONFD"):
+    raise SystemExit(77)
+
+server = Path(os.getenv("NETCONFD", "/usr/sbin/netconfd")).resolve()
+modules = Path(__file__).resolve().parents[2] / "modules"
+config = '<config xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"/>\n'
+
+
+def run(startup, *args, failure=False):
+    sock = Path("server.sock")
+    mode = "--startup=" + startup if startup else "--no-startup"
+    cmd = [server, mode, "--startup-error=stop",
+           "--modpath=" + str(modules), "--ncxserver-sockname=" + str(sock),
+           *args]
+    with open("server.log", "w+") as log:
+        proc = subprocess.Popen(cmd, stdout=log, stderr=log)
+        try:
+            deadline = time.monotonic() + 10
+            while proc.poll() is None and not sock.is_socket():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(cmd)
+                time.sleep(0.02)
+            log.seek(0)
+            output = log.read()
+            if failure:
+                assert proc.returncode and proc.returncode > 0, output
+                assert "transaction ID file" in output, output
+            elif "--validate-config-only" in args:
+                assert proc.returncode == 0, output
+            else:
+                assert sock.is_socket(), output
+            return output
+        finally:
+            # Avoid the server's normal shutdown unlink of /tmp/ncxserver.sock.
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            if sock.is_socket():
+                sock.unlink()
+
+
+with tempfile.TemporaryDirectory(prefix="txid-") as tmp:
+    os.chdir(tmp)
+    os.environ.update(HOME=tmp, YUMA_HOME=tmp)
+    data = Path("data")
+    data.mkdir()
+    (data / "a.xml").write_text(config)
+    Path("b").write_text(config)
+    legacy = data / "startup-cfg-txid.txt"
+    legacy.write_text("42\n")
+    counter = data / "a-txid.txt"
+
+    # Resolve startup via YUMA_HOME/data. Do not adopt the legacy counter.
+    output = run("a.xml")
+    assert "Found legacy transaction ID file" in output, output
+    assert counter.read_text() == "1\n"
+    run("b")
+    run("a.xml")
+    assert counter.read_text() == "2\n"
+    assert Path("b-txid.txt").read_text() == "1\n"
+    assert legacy.read_text() == "42\n"
+
+    run("b", "--txid-file=" + str(legacy.resolve()))
+    assert legacy.read_text() == "43\n"
+    custom = Path("custom")
+    custom.write_text("42")
+    run("b", "--txid-file=custom")
+    assert custom.read_text() == "43\n"
+
+    for value in ("", "xyz\n", "12x", "1\n2\n", "18446744073709551616\n"):
+        custom.write_text(value)
+        run("b", "--txid-file=custom", failure=True)
+        assert custom.read_text() == value
+    for path in ("missing/state", "data"):
+        run("b", "--txid-file=" + path, failure=True)
+
+    Path("test.conf").write_text("netconfd {\n  txid-file configured\n}\n")
+    run("b", "--config=test.conf")
+    assert Path("configured").read_text() == "1\n"
+    run(None, "--txid-file=no-startup.txt")
+    assert Path("no-startup.txt").is_file()
+
+    counter.unlink()
+    data.chmod(0o555)
+    legacy.chmod(0o444)
+    try:
+        run("a.xml", "--validate-config-only")
+        assert not counter.exists()
+        run("b", "--validate-config-only", "--txid-file=missing/state")
+        run("b", "--validate-config-only", "--txid-file=data/startup-cfg-txid.txt")
+        assert legacy.read_text() == "43\n"
+        if not os.access(data, os.W_OK):
+            run("a.xml", failure=True)
+        if not os.access(legacy, os.W_OK):
+            run("b", "--txid-file=data/startup-cfg-txid.txt", failure=True)
+    finally:
+        data.chmod(0o755)

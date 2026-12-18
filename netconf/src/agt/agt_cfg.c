@@ -173,6 +173,7 @@ date         init     comment
 *                     I N C L U D E    F I L E S                    *
 *                                                                   *
 *********************************************************************/
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <memory.h>
@@ -275,47 +276,41 @@ static status_t
 
     *curid = 0;
     status_t res = NO_ERR;
-    FILE *fil = fopen((const char *)txidfile, "r");
+    /* Require write access without truncating the existing counter. */
+    FILE *fil = fopen((const char *)txidfile, "r+");
     if (!fil) {
         res = errno_to_status();
-        log_error("\nError: Open txid file for read failed (%s)", 
+        log_error("\nError: Open txid file for read/write failed (%s)",
                   get_error_string(res));
         return res;
     } 
 
-    char buffer [128];
-    if (fgets(buffer, sizeof buffer, fil)) {
-        /* expecting just 1 line containing the ASCII encoding of
-         * the transaction ID  */
-        log_debug4("\nRead transaction ID line '%s'", buffer);
-
-        uint32 len = xml_strlen((const xmlChar *)buffer);
-        if (len > 1) {
-            /* strip ending newline */
-            buffer[len-1] = 0;
-
-            ncx_num_t num;
-            ncx_init_num(&num);
-            res = ncx_convert_num((xmlChar *)buffer, NCX_NF_DEC, NCX_BT_UINT64,
-                                  &num);
-            if (res == NO_ERR) {
-                agt_cfg_txid = num.ul;
-                *curid = num.ul;
-                log_debug3("\nGot transaction ID line '%llu'", 
-                           (unsigned long long)num.ul);
-            } else {
-                log_error("\nError: txid is not valid (%s)",
-                          get_error_string(res));
-            }
-            ncx_clean_num(NCX_BT_UINT64, &num);
-        } else {
-            res = ERR_NCX_INVALID_NUM;
-            log_error("\nError: txid is not valid (%s)",
-                      get_error_string(res));
-        }
+    /* Accept one unsigned decimal ID, with or without a final newline. */
+    char buffer[21];  /* UINT64_MAX has 20 decimal digits */
+    size_t len = 0;
+    int ch;
+    while ((ch = fgetc(fil)) >= '0' && ch <= '9' && len < sizeof buffer - 1) {
+        buffer[len++] = (char)ch;
+    }
+    buffer[len] = 0;
+    if (ch == '\n') {
+        ch = fgetc(fil);
+    }
+    if (ferror(fil)) {
+        res = ERR_NCX_READ_FAILED;
+    } else if (!len || ch != EOF) {
+        res = ERR_NCX_INVALID_NUM;
     } else {
-        res = errno_to_status();
-        log_error("\nError: Read txid file failed (%s)", 
+        errno = 0;
+        unsigned long long id = strtoull(buffer, NULL, 10);
+        if (errno == ERANGE) {
+            res = ERR_NCX_NOT_IN_RANGE;
+        } else {
+            *curid = (cfg_transaction_id_t)id;
+        }
+    }
+    if (res != NO_ERR) {
+        log_error("\nError: Cannot read transaction ID (%s)",
                   get_error_string(res));
     }
 
@@ -367,7 +362,7 @@ static status_t
         buffer[len] = '\n';
         buffer[len+1] = 0;
         int ret = fputs(buffer, fil);
-        if (ret <= 0) {
+        if (ret == EOF) {
             res = errno_to_status();
             log_error("\nError: write txid ID file failed (%s)",
                       get_error_string(res));
@@ -378,7 +373,9 @@ static status_t
     }
 
     ncx_clean_num(NCX_BT_UINT64, &num);
-    fclose(fil);
+    if (fclose(fil) != 0 && res == NO_ERR) {
+        res = errno_to_status();
+    }
     return res;
 
 } /* write_txid_file */
@@ -579,7 +576,7 @@ void
 * Initialize the transaction ID functionality
 *
 * INPUTS:
-*   txidfile == TXID filespec to use
+*   txidfile == TXID filespec, or NULL for in-memory validation
 *   foundfile == TRUE if file found; FALSE if this is first write
 * RETURNS:
 *   status
@@ -588,18 +585,12 @@ status_t
     agt_cfg_init_transactions (const xmlChar *txidfile,
                                boolean foundfile)
 {
-    assert( txidfile && "txidfile is NULL" );
-
     status_t res = NO_ERR;
-
-    /* if we get here profile->agt_startup_txid_file is set
-     * now either read the file if it was found or start a new
-     * file with an ID of zero if this is the first time set */
     cfg_transaction_id_t txid = CFG_INITIAL_TXID;
     
-    if (foundfile) {
+    if (txidfile && foundfile) {
         res = read_txid_file(txidfile, &txid);
-    } else {
+    } else if (txidfile) {
         log_debug("\nNo initial transaction ID file found;"
                   " Setting running config initial transaction id to '0'");
         res = write_txid_file(txidfile, &txid);
@@ -927,7 +918,9 @@ void
 status_t 
     agt_cfg_update_txid (void)
 {
-    assert( agt_cfg_txid_filespec && "txidfile is NULL" );
+    if (!agt_cfg_txid_filespec) {
+        return NO_ERR;  /* validation uses an in-memory counter */
+    }
 
     status_t res = NO_ERR;
 

@@ -881,6 +881,11 @@ mandatory nodes)
 default. Not allowed if the --no-startup parameter is present.
 
 |-
+|  --txid-file
+|  Overrides the transaction ID file path derived from the startup
+configuration file.
+
+|-
 |  --startup-error
 |  Specifies whether the server should stop or continue if the startup
 configuration contains any recoverable errors (the bad configuration
@@ -8068,6 +8073,39 @@ used instead.
    --startup=$TESTDIR/testrun
 
 |}
+== --txid-file ==
+Use '''--txid-file=filespec''' to set the path to the transaction ID
+file. Relative paths are resolved from the server's working directory.
+The equivalent setting in netconfd.conf is
+'''txid-file filespec'''.
+
+By default, netconfd derives the path from the resolved startup
+configuration path by replacing a trailing .xml with -txid.txt.
+If the path has no trailing .xml, netconfd appends -txid.txt.
+For example, /etc/yuma/startup-cfg.xml uses
+/etc/yuma/startup-cfg-txid.txt.
+
+The data search path can locate the startup configuration. The server
+uses the resulting path to derive the transaction ID filename and creates
+that file if it is missing. The parent directory must exist. An existing
+file must be readable and writable and contain one unsigned decimal
+transaction ID. Use a separate path for each server instance.
+The '''--validate-config-only''' option uses an in-memory counter and
+leaves transaction ID files untouched.
+
+When upgrading, check which file the previous server used. Older versions
+searched the data path for startup-cfg-txid.txt even when the startup
+configuration had a different name. To continue the same sequence, stop
+the old server and set '''--txid-file''' to that file before the first
+restart, or move it to the new default location. If the derived file is
+missing and the server finds a legacy file, it logs a warning and starts
+a new counter at zero. It leaves the legacy file unchanged.
+
+Example:
+
+   netconfd --startup=/etc/yuma/instance-a.xml \
+     --txid-file=/var/lib/netconfd/instance-a-txid.txt
+
 == --startup-error ==
 The '''--startup-error''' parameter is an enumeration, specifying how
 the '''netconfd''' server will treat errors encountered while loading

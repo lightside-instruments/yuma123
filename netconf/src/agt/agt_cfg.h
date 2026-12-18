@@ -262,7 +262,7 @@ extern void
 * Initialize the transaction ID functionality
 *
 * INPUTS:
-*   txidfile == TXID filespec to use
+*   txidfile == TXID filespec, or NULL for in-memory validation
 *   foundfile == TRUE if file found; FALSE if this is first write
 * RETURNS:
 *   status

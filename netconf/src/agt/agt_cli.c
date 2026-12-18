@@ -604,6 +604,14 @@ val_value_t *
 } /* agt_cli_get_valset */
 
 
+boolean
+    agt_cli_validate_config_only (void)
+{
+    return cli_val && val_find_child(cli_val, AGT_CLI_MODULE_EX,
+                                     (const xmlChar *)"validate-config-only");
+}
+
+
 /********************************************************************
 * FUNCTION agt_cli_cleanup
 *

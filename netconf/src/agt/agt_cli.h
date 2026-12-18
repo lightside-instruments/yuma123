@@ -66,6 +66,7 @@ extern "C" {
 
 #define AGT_CLI_NOSTARTUP (const xmlChar *)"no-startup"
 #define AGT_CLI_STARTUP   (const xmlChar *)"startup"
+#define AGT_CLI_TXID_FILE (const xmlChar *)"txid-file"
 #define AGT_CLI_FACTORY_STARTUP   (const xmlChar *)"factory-startup"
 #define AGT_CLI_RUNNING_ERROR (const xmlChar *)"running-error"
 #define AGT_CLI_STARTUP_ERROR (const xmlChar *)"startup-error"
@@ -125,6 +126,9 @@ extern status_t
 *********************************************************************/
 extern val_value_t *
     agt_cli_get_valset (void);
+
+extern boolean
+    agt_cli_validate_config_only (void);
 
 
 /********************************************************************
