@@ -26,6 +26,7 @@ test-netconf-notifications \
 test-rollback-on-error \
 test-validate-config-only \
 test-txid-file \
+test-netconfd-session \
 test-identityref-typedef \
 test-identityref-submodule \
 test-instance-identifier \
@@ -66,4 +67,4 @@ ietf-interfaces-bis \
 ietf-ip-bis \
 agt-commit-complete
 
-EXTRA_DIST = test-txid-file
+EXTRA_DIST = test-txid-file test-netconfd-session
