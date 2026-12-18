@@ -37,6 +37,7 @@ date         init     comment
 #include  <errno.h>
 #include  <assert.h>
 #include  <sys/uio.h>
+#include  <sys/socket.h>
 
 #include  "procdefs.h"
 #include  "log.h"
@@ -106,6 +107,44 @@ static void
 
 } /* trace_buff */
 
+/* Stream immediately when possible. Queue only unsent wire bytes, including
+ * any NETCONF 1.1 framing, in order behind earlier partial writes. */
+static status_t
+    stream_buff (ses_cb_t *scb, const xmlChar *data, size_t len)
+{
+    if (dlq_empty(&scb->outQ)) {
+        ssize_t sent;
+        do {
+            sent = write(scb->fd, data, len);
+        } while (sent < 0 && errno == EINTR);
+        if (sent < 0) {
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                return errno_to_status();
+            }
+        } else {
+            if ((size_t)sent == len) {
+                return NO_ERR;
+            }
+            data += sent;
+            len -= sent;
+        }
+    }
+
+    ses_msg_buff_t *pending;
+    status_t res = ses_msg_new_buff(scb, TRUE, &pending);
+    if (res != NO_ERR) {
+        /* The reply cannot be completed within the session buffer limit. */
+        shutdown(scb->fd, SHUT_RDWR);
+        return res;
+    }
+    pending->buffstart = 0;
+    pending->bufflen = len;
+    memcpy(pending->buff, data, len);
+    dlq_enque(pending, &scb->outQ);
+    return NO_ERR;
+}
+
+
 /********************************************************************
 * FUNCTION do_send_buff
 *
@@ -124,6 +163,13 @@ static status_t
                   ses_msg_buff_t *buff)
 {
     status_t   res = NO_ERR;
+
+    if (scb->stream_output) {
+        if (scb->framing11) {
+            ses_msg_add_framing(scb, buff);
+        }
+        return stream_buff(scb, buff->buff + buff->buffstart, buff->bufflen);
+    }
 
     if (scb->framing11) {
         ses_msg_add_framing(scb, buff);
@@ -570,7 +616,7 @@ status_t
         return SET_ERROR(ERR_NCX_OPERATION_FAILED);
     }
 
-    if (scb->framing11) {
+    if (scb->framing11 && !scb->stream_output) {
         /* send the 'cnt' number of buffs identified above
          * do not use the iovs array because this function
          * may not write the entire amount requested
@@ -591,14 +637,12 @@ status_t
         return NO_ERR;
     }
 
-    /* else base:1.0 framing
-     * write a packet to the session socket 
-     */
+    /* Streamed buffers already contain their wire framing. */
     retcnt = writev(scb->fd, iovs, cnt);
     if (retcnt < 0) {
-        /* should not need retries because the select loop
-         * indicated this session was ready for output
-         */
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            return NO_ERR;
+        }
         log_info("\nses msg write failed for session %d", scb->sid);
         return errno_to_status();
     } else {

@@ -277,7 +277,7 @@ status_t
     struct timeval         timeout;
     socklen_t              size;
     status_t               res;
-    boolean                done, done2, stream_output;
+    boolean                done, done2;
     val_value_t            *clivalset;
     val_value_t            *val;
 
@@ -301,8 +301,6 @@ status_t
             return res;
         }
     }
-
-    stream_output = profile->agt_stream_output;
 
     if (listen(ncxsock, 1) < 0) {
         log_error("\nError: listen failed");
@@ -394,7 +392,7 @@ status_t
         for (i = 0; i < max(maxrdnum+1, maxwrnum+1) && !done2; i++) {
             scb=NULL;
             /* check write output to client sessions */
-            if (!stream_output && FD_ISSET(i, &write_fd_set)) {
+            if (FD_ISSET(i, &write_fd_set)) {
                 /* try to send 1 packet worth of buffers for a session */
                 scb = def_reg_find_scb(i);
                 if (scb) {
@@ -413,7 +411,8 @@ status_t
                                                  scb->sid,
                                                  SES_TR_OTHER);
                             scb = NULL;
-                        } else if (scb->state == SES_ST_SHUTDOWN_REQ) {
+                        } else if (scb->state == SES_ST_SHUTDOWN_REQ &&
+                                   dlq_empty(&scb->outQ)) {
                             /* close-session reply sent, now kill ses */
                             agt_ses_kill_session(scb, 
                                                  scb->killedbysid,
@@ -423,7 +422,7 @@ status_t
                     }
 
                     /* check if any buffers left over for next loop */
-                    if (scb && !dlq_empty(&scb->outQ)) {
+                    if (scb && !scb->stream_output && !dlq_empty(&scb->outQ)) {
                         ses_msg_make_outready(scb);
                     }
                 }
@@ -446,6 +445,13 @@ status_t
                         continue;
                     }
 
+                    int flags = fcntl(new, F_GETFL);
+                    if (flags < 0 || fcntl(new, F_SETFL, flags | O_NONBLOCK) < 0) {
+                        log_error("\nCannot set nonblocking mode (%s)", strerror(errno));
+                        close(new);
+                        continue;
+                    }
+
                     /* get a new session control block */
                     if (!agt_ses_new_session(SES_TRANSPORT_SSH, new)) {
                         close(new);
@@ -455,12 +461,6 @@ status_t
                                      new);
                         }
                     } else {
-                        /* set non-blocking IO */
-                        if (fcntl(new, F_SETFD, O_NONBLOCK)) {
-                            if (LOGINFO) {
-                                log_info("\nfnctl failed");
-                            }
-                        }
                         FD_SET(new, &active_fd_set);
                         if (new > maxrdnum) {
                             maxrdnum = new;

@@ -274,7 +274,7 @@ extern boolean
 /********************************************************************
 * FUNCTION agt_ses_fill_writeset
 *
-* Drain the ses_msg outreadyQ and set the specified fdset
+* Select sessions with pending output, including partial stream writes
 * Used by agt_ncxserver write_fd_set
 *
 * INPUTS:

@@ -24,7 +24,7 @@ header = (netconf / "src/agt/agt.h").read_text()
 magic = re.search(r'NCX_SERVER_MAGIC[^"]+"([^"]+)"', header)[1]
 
 
-def exchange(path, version):
+def exchange(path, version, slow=False):
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(5)
         client.connect(str(path))
@@ -33,15 +33,17 @@ def exchange(path, version):
                    'transport="ssh" port="830"/>')
         client.sendall(declaration + connect.encode() + end)
 
+        pending = bytearray()
+
         def receive(chunked):
-            data = bytearray()
+            nonlocal pending
             marker = b"\n##\n" if chunked else end
-            while marker not in data:
+            while marker not in pending:
                 part = client.recv(65536)
                 if not part:
-                    raise EOFError(data)
-                data.extend(part)
-            data = data.split(marker, 1)[0]
+                    raise EOFError(pending)
+                pending.extend(part)
+            data, pending = pending.split(marker, 1)
             if chunked:
                 xml = bytearray()
                 while data:
@@ -58,17 +60,33 @@ def exchange(path, version):
         hello = (f'<hello xmlns="{base}"><capabilities><capability>'
                  f'urn:ietf:params:netconf:base:{version}</capability>'
                  '</capabilities></hello>')
-        rpc = declaration + f'<rpc xmlns="{base}" message-id="1"><get/></rpc>'.encode()
         chunked = version == "1.1"
-        if chunked:
-            rpc = f"\n#{len(rpc)}\n".encode() + rpc + b"\n##\n"
-        else:
-            rpc += end
+
+        def request(mid, operation="get"):
+            rpc = declaration + f'<rpc xmlns="{base}" message-id="{mid}"><{operation}/></rpc>'.encode()
+            if chunked:
+                return f"\n#{len(rpc)}\n".encode() + rpc + b"\n##\n"
+            return rpc + end
+
         # No further client writes should be needed to trigger the reply.
-        client.sendall(declaration + hello.encode() + end + rpc)
-        reply = receive(chunked)
-        assert reply.get("message-id") == "1", ET.tostring(reply)
-        assert reply.find(f"{{{base}}}data") is not None, ET.tostring(reply)
+        client.sendall(declaration + hello.encode() + end + request(1))
+        count = 1
+        if slow:
+            # Leave enough replies unread to fill the socket. Another session
+            # must still make progress, then all queued replies must arrive.
+            count = 160
+            client.sendall(b"".join(request(i) for i in range(2, count + 1)))
+            client.sendall(request(count + 1, "close-session"))
+            exchange(path, version)
+        for i in range(1, count + 1):
+            reply = receive(chunked)
+            assert reply.get("message-id") == str(i), ET.tostring(reply)
+            assert reply.find(f"{{{base}}}data") is not None, ET.tostring(reply)
+        if slow:
+            reply = receive(chunked)
+            assert reply.get("message-id") == str(count + 1), ET.tostring(reply)
+            assert reply.find(f"{{{base}}}ok") is not None, ET.tostring(reply)
+            assert not pending and not client.recv(1)
 
 
 with tempfile.TemporaryDirectory(prefix="netconfd-") as tmp:
@@ -92,8 +110,8 @@ with tempfile.TemporaryDirectory(prefix="netconfd-") as tmp:
                 if proc.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError(Path("server.log").read_text())
                 time.sleep(0.02)
-            exchange(sock, "1.0")
-            exchange(sock, "1.1")
+            exchange(sock, "1.0", slow=True)
+            exchange(sock, "1.1", slow=True)
         finally:
             proc.terminate()
             try:

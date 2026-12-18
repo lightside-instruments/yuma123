@@ -1123,7 +1123,7 @@ boolean
 /********************************************************************
 * FUNCTION agt_ses_fill_writeset
 *
-* Drain the ses_msg outreadyQ and set the specified fdset
+* Select sessions with pending output, including partial stream writes
 * Used by agt_ncxserver write_fd_set
 *
 * INPUTS:
@@ -1143,6 +1143,20 @@ void
     boolean done;
 
     FD_ZERO(fdset);
+    if (agt_get_profile()->agt_stream_output) {
+        /* A slow reader can stay blocked across multiple select calls. */
+        uint32 last = next_sesid ? next_sesid : agt_get_profile()->agt_max_sessions;
+        for (uint32 i = 1; i < last; i++) {
+            scb = agtses[i];
+            if (scb && !dlq_empty(&scb->outQ)) {
+                FD_SET(scb->fd, fdset);
+                if (scb->fd > *maxfdnum) {
+                    *maxfdnum = scb->fd;
+                }
+            }
+        }
+        return;
+    }
     done = FALSE;
     while (!done) {
         rdy = ses_msg_get_first_outready();

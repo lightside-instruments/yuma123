@@ -177,7 +177,7 @@ void
          * caller of this function knows that it was deallotcated */
         *ppscb=NULL;
 
-    } else if (profile->agt_stream_output &&
+    } else if (profile->agt_stream_output && dlq_empty(&scb->outQ) &&
                scb->state == SES_ST_SHUTDOWN_REQ) {
         /* session was closed */
         agt_ses_kill_session(scb,

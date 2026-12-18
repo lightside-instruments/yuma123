@@ -1858,7 +1858,10 @@ status_t
                         res = ERR_NCX_READ_FAILED;
                     }
                 } else {
-                    if (errno != EAGAIN) {
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        return NO_ERR;
+                    }
+                    if (errno != EINTR) {
                         res = ERR_NCX_READ_FAILED;
                     }
                 }
