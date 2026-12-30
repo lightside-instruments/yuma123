@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+# OpenSSH invokes a forced command through the account's login shell.
+case "$#" in
+    0) ;;
+    2) [ "$1" = -c ] && [ "$2" = /usr/lib/netconfd/ssh-subsystem ] || exit 1 ;;
+    *) exit 1 ;;
+esac
+
+
+exec /usr/libexec/netconf-ssh-broker

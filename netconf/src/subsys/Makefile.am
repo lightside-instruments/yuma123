@@ -5,3 +5,8 @@ $(top_srcdir)/netconf/src/subsys/netconf-subsystem.c
 
 netconf_subsystem_CPPFLAGS = -I $(top_srcdir)/netconf/src/subsys/ -I$(top_srcdir)/netconf/src/agt -I$(top_srcdir)/netconf/src/mgr -I$(top_srcdir)/netconf/src/ncx -I$(top_srcdir)/netconf/src/platform -I$(top_srcdir)/netconf/src/ydump
 netconf_subsystem_LDFLAGS = $(top_builddir)/netconf/src/agt/libyumaagt.la $(top_builddir)/netconf/src/ncx/libyumancx.la
+
+libexec_PROGRAMS = netconf-ssh-broker
+netconf_ssh_broker_SOURCES = $(netconf_subsystem_SOURCES)
+netconf_ssh_broker_CPPFLAGS = $(netconf_subsystem_CPPFLAGS) -DNETCONF_SSH_BROKER
+netconf_ssh_broker_LDFLAGS = $(netconf_subsystem_LDFLAGS)

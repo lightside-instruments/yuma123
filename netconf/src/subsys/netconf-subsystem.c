@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 /*
  * Copyright (c) 2008 - 2012, Andy Bierman, All Rights Reserved.
  * 
@@ -34,6 +38,7 @@ date         init     comment
 #include <sys/time.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <netdb.h>
@@ -93,10 +98,12 @@ date         init     comment
 *********************************************************************/
 
 static char *client_addr;
+#ifndef NETCONF_SSH_BROKER
 static struct sockaddr *ncxname;
 static struct sockaddr_un ncxname_unix;
 static struct sockaddr_in ncxname_inet;
 static int    ncxport_inet;
+#endif
 static int    ncxsock;
 static char *user;
 static char *port;
@@ -125,6 +132,7 @@ static FILE *errfile;
 static boolean ncxconnect;
 static char msgbuff[BUFFLEN];
 
+#ifndef NETCONF_SSH_BROKER
 /******************************************************************
  * FUNCTION configure_logging
  *
@@ -318,6 +326,65 @@ static status_t
 
 } /* init_subsys */
 
+#else
+
+/* A set-group-ID broker must select only its managed Unix sockets and
+ * derive the NETCONF identity from the caller's real UID. */
+static status_t
+init_ssh_broker (int argc)
+{
+    struct sockaddr_un server = { .sun_family = AF_UNIX };
+    const char *connection = getenv("SSH_CONNECTION");
+    char address[INET6_ADDRSTRLEN], local_address[INET6_ADDRSTRLEN];
+    unsigned char binary_address[sizeof(struct in6_addr)];
+    char remote_port[6], local_port[6], extra, *end;
+    unsigned long number;
+    gid_t caller_group = getgid();
+
+    if (argc != 1 || getegid() == caller_group || !connection ||
+        sscanf(connection, "%45s %5s %45s %5s %c",
+               address, remote_port, local_address, local_port, &extra) != 4 ||
+        (inet_pton(AF_INET, address, binary_address) != 1 &&
+         inet_pton(AF_INET6, address, binary_address) != 1) ||
+        local_port[0] < '1' || local_port[0] > '9') {
+        return ERR_NCX_ACCESS_DENIED;
+    }
+    number = strtoul(local_port, &end, 10);
+    if (*end != '\0' || number > 65535) {
+        return ERR_NCX_ACCESS_DENIED;
+    }
+
+    struct passwd *account = getpwuid(getuid());
+    if (!account ||
+        (strcmp(account->pw_name, "netconf-user") != 0 &&
+         strcmp(account->pw_name, "netconf-superuser") != 0)) {
+        return ERR_NCX_ACCESS_DENIED;
+    }
+
+    user = strdup(account->pw_name);
+    client_addr = strdup(address);
+    port = strdup(local_port);
+    if (!user || !client_addr || !port) {
+        return ERR_INTERNAL_MEM;
+    }
+
+    snprintf(server.sun_path, sizeof(server.sun_path),
+             "/run/netconfd-%lu/ncxserver.sock", number);
+    ncxsock = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (ncxsock < 0) {
+        return ERR_NCX_CONNECT_FAILED;
+    }
+    if (connect(ncxsock, (struct sockaddr *)&server, SUN_LEN(&server)) < 0 ||
+        setresgid(caller_group, caller_group, caller_group) < 0) {
+        close(ncxsock);
+        return ERR_NCX_OPERATION_FAILED;
+    }
+    ncxconnect = TRUE;
+    return NO_ERR;
+}
+
+#endif /* NETCONF_SSH_BROKER */
+
 
 /********************************************************************
 * FUNCTION cleanup_subsys
@@ -340,6 +407,9 @@ static void
 
     if (errfile) {
         fclose(errfile);
+    }
+    if (port) {
+        m__free(port);
     }
 } /* cleanup_subsys */
 
@@ -541,9 +611,13 @@ int main (int argc, char **argv)
     status_t  res;
     const char *msg;
 
-    configure_logging( argc, argv );
-
+#ifdef NETCONF_SSH_BROKER
+    (void)argv;
+    res = init_ssh_broker(argc);
+#else
+    configure_logging(argc, argv);
     res = init_subsys(argc, argv);
+#endif
     if (res != NO_ERR) {
         msg = "init failed";
     }

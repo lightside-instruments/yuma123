@@ -1,6 +1,11 @@
 yuma123 (2.16-0) UNRELEASED; urgency=medium
 
   * Unofficial package
+  * Package a default netconfd service, a multi-instance systemd template,
+    and integration with the system OpenSSH service on TCP port 830.
+  * Restrict daemon socket access to trusted NETCONF brokers. The packaged
+    SSH broker derives the NETCONF username from the caller's real UID.
+  * Replace Debian's libyuma2t64 when upgrading to this libyuma2 build.
 
  -- Vladimir Vassilev <vladimir@lightside-instruments.com>  Wed, 04 Nov 2026 15:35:47 +0100
 

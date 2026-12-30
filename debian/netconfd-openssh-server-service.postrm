@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    broker=/usr/libexec/netconf-ssh-broker
+    override=$(dpkg-statoverride --list "$broker" || true)
+    if [ "$override" = "root netconf-broker 2755 $broker" ]; then
+        if [ -e "$broker" ]; then
+            chmod g-s "$broker"
+            chgrp root "$broker"
+        fi
+        dpkg-statoverride --remove "$broker"
+    fi
+fi
+
+if [ "$1" = purge ]; then
+    rm -f /etc/ssh/sshd_config.d/90-yuma123-netconf.conf
+    if [ -x /usr/sbin/sshd ]; then
+        /usr/sbin/sshd -t && invoke-rc.d ssh reload
+    fi
+fi
+
+#DEBHELPER#
