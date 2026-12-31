@@ -47,14 +47,14 @@ apt-get -y install python3-paramiko python3-lxml
 dpkg -i ../python3-yuma*.deb
 
 cd ~
-rsync -rav yuma123_${ver}/example-modules/ietf-traffic-generator/ yuma123-netconfd-module-ietf-traffic-generator_${ver}
-tar -czvf yuma123-netconfd-module-ietf-traffic-generator_${ver}.orig.tar.gz --exclude .git yuma123-netconfd-module-ietf-traffic-generator_${ver}
-cd yuma123-netconfd-module-ietf-traffic-generator_${ver}
+rsync -rav yuma123_${ver}/example-modules/ietf-traffic-generator/ yuma123-netconfd-module-network-tester_${ver}
+tar -czvf yuma123-netconfd-module-network-tester_${ver}.orig.tar.gz --exclude .git yuma123-netconfd-module-network-tester_${ver}
+cd yuma123-netconfd-module-network-tester_${ver}
 mk-build-deps  -i -t 'apt-get -y'
 cd ..
-rm -rf yuma123-netconfd-module-ietf-traffic-generator_${ver}
-tar -xzvf yuma123-netconfd-module-ietf-traffic-generator_${ver}.orig.tar.gz
-cd yuma123-netconfd-module-ietf-traffic-generator_${ver}
+rm -rf yuma123-netconfd-module-network-tester_${ver}
+tar -xzvf yuma123-netconfd-module-network-tester_${ver}.orig.tar.gz
+cd yuma123-netconfd-module-network-tester_${ver}
 debuild -us -uc
 dpkg -i ../*.deb
 

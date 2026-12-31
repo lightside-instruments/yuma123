@@ -1,4 +1,4 @@
-Source: yuma123-netconfd-module-ietf-traffic-generator
+Source: yuma123-netconfd-module-network-tester
 Section: net
 Priority: optional
 Maintainer: Vladimir Vassilev <vladimir@lightside-instruments.com>
@@ -28,7 +28,7 @@ Description: SIL module for netconfd implementing ietf-traffic-generator.yang
 Package: netconfd-module-ietf-traffic-analyzer
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, debconf, lsb-base (>= 3.2-13), libyuma2 (>= 2.16),
- traffic-generator-cli
+ traffic-analyzer-cli
 Description: SIL module for netconfd implementing ietf-traffic-analyzer.yang
  .
  Implements the functionality modeled in ietf-traffic-analyzer.yang using
